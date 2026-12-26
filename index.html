@@ -63,7 +63,8 @@ function quiz(){
   if(!queue.length){
     if(tried){const pct=Math.round(100*right/tried);st.score[key]=Math.max(st.score[key]||0,pct);save();
       $('v').replaceChildren(el('div',{className:'card'},el('div',{className:'q'},'Round complete: '+pct+'% first time'),el('div',{className:'mut'},'Your best: '+st.score[key]+'%')),el('button',{className:'go opt',onclick:()=>{tried=right=0;quiz()}},'Go again'));return}
-    queue=(st.m==='next'?pool:shuffle(pool)).map(i=>({i,again:false}));
+    const w=(st.weak||{})[key]||{};
+    queue=shuffle(pool).sort((a,b)=>(w[b]||0)-(w[a]||0)).map(i=>({i,again:false}));
   }
   const q=queue[0],cur=s[q.i];
   let answer,options,head;
@@ -85,6 +86,9 @@ function quiz(){
     this.classList.add(ok?'ok':'no');btns.find(b=>b.textContent===answer).classList.add('ok');
     queue.shift();
     if(!q.again){tried++;if(ok)right++}
+    const w=(st.weak=st.weak||{})[key]=st.weak[key]||{};
+    if(!ok)w[q.i]=Math.min(3,(w[q.i]||0)+1);else if(!q.again&&w[q.i]&&!--w[q.i])delete w[q.i];
+    save();
     if(!ok)queue.splice(Math.min(3,queue.length),0,{i:q.i,again:true});
     nextBtn.hidden=false;
   }},o));
