@@ -22,7 +22,7 @@ a{color:var(--acc)}li span{flex:1}a.sv{font-size:.85rem;white-space:nowrap;align
 <select id="r" aria-label="Route"></select>
 <div class="row" id="d"></div>
 <div class="row" id="s"><button data-s="">All stops</button><button data-s="1">Major stops</button></div>
-<div class="row" id="m"><button data-m="study">Study</button><button data-m="next">Next stop</button><button data-m="road">Which road?</button></div>
+<div class="row" id="m"><button data-m="study">Study</button><button data-m="next">Next stop</button><button data-m="road">Which road?</button><button data-m="drive">Drive</button></div>
 <div id="v"></div>
 <p class="mut">Timetables 2 January to 21 February 2027. Shows the fullest regular version of each route, so check short workings and diversions against your duty card. Data: Swindon Bus open data and NaPTAN, Open Government Licence v3.0. Progress is saved on this device only.</p>
 </main><script>
@@ -43,7 +43,35 @@ function setup(){
   $('d').replaceChildren(...R.d.map((x,i)=>{const b=el('button',{onclick:()=>{st.d=i;setup()}},'To '+DATA.stops[x.s[x.s.length-1]][0]);b.setAttribute('aria-pressed',i===st.d);return b}));
   [...$('m').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===st.m));
   [...$('s').children].forEach(b=>b.setAttribute('aria-pressed',!!b.dataset.s===!!st.major));
-  save();queue=[];tried=right=0;st.m==='study'?study():quiz();
+  save();queue=[];tried=right=0;stopGps();st.m==='drive'?drive():st.m==='study'?study():quiz();
+}
+let watch=null,lock=null;
+function stopGps(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;if(lock){lock.release().catch(()=>{});lock=null}}
+function say(t){if(!window.speechSynthesis){return false}speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\s*\[[^\]]*\]/g,''));u.lang='en-GB';u.rate=0.95;speechSynthesis.speak(u);return true}
+function metres(a,b,s){const r=Math.PI/180;return 6371000*Math.hypot((s.lat-a)*r,(s.lon-b)*r*Math.cos(a*r))}
+function drive(){
+  const s=shown();let i=0,best=Infinity;
+  const num=el('div',{className:'mut'}),name=el('div',{className:'q'}),road=el('div',{className:'mut'}),status=el('p',{className:'mut'},window.speechSynthesis?'GPS is off.':'This browser cannot speak. Try Chrome or Safari.');
+  const show=()=>{num.textContent='Next stop, '+(i+1)+' of '+s.length;name.textContent=s[i].name;road.textContent=s[i].road||''};
+  const speak=()=>say('Next stop, '+s[i].name);
+  const go=n=>{i=Math.max(0,Math.min(s.length-1,n));best=Infinity;show();speak()};
+  const fix=p=>{const c=p.coords;if(c.accuracy>60){status.textContent='Waiting for a better GPS signal.';return}
+    const d=metres(c.latitude,c.longitude,s[i]);status.textContent='GPS on. '+Math.round(d)+' m to this stop.';
+    best=Math.min(best,d);
+    if(best<45&&d>best+25){if(i<s.length-1)go(i+1);else{stopGps();say('End of route');status.textContent='End of route. GPS off.'}return}
+    for(let k=i+1;k<Math.min(s.length,i+3);k++){if(metres(c.latitude,c.longitude,s[k])<30&&d>150){i=k;best=0;show();speak();return}}
+  };
+  const fail=e=>{stopGps();status.textContent=e.code===1?'Location is blocked here, so GPS cannot run on this page. The buttons still work.':'No GPS signal. Try again outdoors.'};
+  const start=()=>{if(!navigator.geolocation){status.textContent='This browser has no GPS. The buttons still work.';return}
+    stopGps();best=Infinity;speak();status.textContent='Looking for GPS.';
+    watch=navigator.geolocation.watchPosition(fix,fail,{enableHighAccuracy:true,maximumAge:1000,timeout:20000});
+    if(navigator.wakeLock)navigator.wakeLock.request('screen').then(l=>{lock=l}).catch(()=>{})};
+  show();
+  $('v').replaceChildren(el('div',{className:'card'},num,name,road),
+    el('button',{className:'go opt',onclick:speak},'Read next stop'),
+    el('div',{className:'row'},el('button',{onclick:()=>go(i-1)},'Back'),el('button',{onclick:()=>go(i+1)},'Passed it, next')),
+    el('div',{className:'row'},el('button',{onclick:start},'Start GPS'),el('button',{onclick:()=>{stopGps();status.textContent='GPS is off.'}},'Stop GPS')),
+    status,el('p',{className:'mut'},'Do not touch your phone while driving. Set up while parked, and follow your company rules on phones in the cab.'));
 }
 const link=(t,u,c)=>el('a',{href:u,target:'_blank',rel:'noopener',className:c||'',onclick:e=>e.stopPropagation()},t);
 const heading=(a,b)=>Math.round((Math.atan2((b.lon-a.lon)*Math.cos(a.lat*Math.PI/180),b.lat-a.lat)*180/Math.PI+360)%360);
