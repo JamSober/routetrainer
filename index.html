@@ -17,6 +17,11 @@ button[aria-pressed=true],.go{background:var(--acc);color:var(--on);border-color
 ol{margin:0;padding:0;list-style:none}li{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
 li b{min-width:2em;color:var(--mut)}li.hide span{visibility:hidden}li.hide{background:repeating-linear-gradient(90deg,transparent 0 6px,var(--line) 6px 7px)}
 a{color:var(--acc)}li span{flex:1}a.sv{font-size:.85rem;white-space:nowrap;align-self:center}a.leg{display:block;padding:11px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;text-decoration:none}
+#drive{position:fixed;inset:0;z-index:9;background:var(--bg);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
+#drive .top{display:flex;align-items:center;gap:10px;font-size:1.2rem}#drive .rn{background:var(--acc);color:var(--on);border-radius:8px;padding:4px 10px;font-size:1.7rem}#drive .to{flex:1;font-size:1rem}
+#drive .now{flex:1 0 auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;justify-content:center;gap:8px}
+#drive .dn{font-size:clamp(2.2rem,11vw,4rem);font-weight:800;line-height:1.1;overflow-wrap:anywhere}#drive .dr{font-size:1.8rem}#drive .dd{font-size:2.4rem;font-weight:700;color:var(--acc)}#drive .dt{font-size:1.3rem;color:var(--mut)}
+#drive button{font-size:1.3rem;min-height:58px}#drive button.big{font-size:1.6rem;min-height:84px}#drive .row{margin:0}
 </style></head><body><main>
 <h1>Swindon route trainer</h1>
 <select id="r" aria-label="Route"></select>
@@ -43,35 +48,52 @@ function setup(){
   $('d').replaceChildren(...R.d.map((x,i)=>{const b=el('button',{onclick:()=>{st.d=i;setup()}},'To '+DATA.stops[x.s[x.s.length-1]][0]);b.setAttribute('aria-pressed',i===st.d);return b}));
   [...$('m').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===st.m));
   [...$('s').children].forEach(b=>b.setAttribute('aria-pressed',!!b.dataset.s===!!st.major));
-  save();queue=[];tried=right=0;stopGps();st.m==='drive'?drive():st.m==='study'?study():quiz();
+  save();queue=[];tried=right=0;leaveDrive();st.m==='drive'?drive():st.m==='study'?study():quiz();
 }
-let watch=null,lock=null;
-function stopGps(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;if(lock){lock.release().catch(()=>{});lock=null}}
-function say(t){if(!window.speechSynthesis){return false}speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\s*\[[^\]]*\]/g,''));u.lang='en-GB';u.rate=0.95;speechSynthesis.speak(u);return true}
+let watch=null,lock=null,clock=null,wake=null;
+function stopGps(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null}
+function leaveDrive(){stopGps();clearInterval(clock);document.removeEventListener('visibilitychange',wake);wake=null;if(lock){lock.release().catch(()=>{});lock=null}const o=$('drive');if(o)o.remove();document.body.style.overflow=''}
+function say(t){if(!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\s*\[[^\]]*\]/g,''));u.lang='en-GB';u.rate=0.95;speechSynthesis.speak(u)}
 function metres(a,b,s){const r=Math.PI/180;return 6371000*Math.hypot((s.lat-a)*r,(s.lon-b)*r*Math.cos(a*r))}
 function drive(){
-  const s=shown();let i=0,best=Infinity;
-  const num=el('div',{className:'mut'}),name=el('div',{className:'q'}),road=el('div',{className:'mut'}),status=el('p',{className:'mut'},window.speechSynthesis?'GPS is off.':'This browser cannot speak. Try Chrome or Safari.');
-  const show=()=>{num.textContent='Next stop, '+(i+1)+' of '+s.length;name.textContent=s[i].name;road.textContent=s[i].road||''};
+  const s=shown(),all=stops(),end=all[all.length-1].name;let i=0,best=Infinity,first=true;
+  const time=el('b'),count=el('span'),name=el('div',{className:'dn'}),road=el('div',{className:'dr'}),dist=el('div',{className:'dd'}),then=el('div',{className:'dt'});
+  const status=el('div',{className:'mut'},window.speechSynthesis?'GPS is off':'This browser cannot speak'),awake=el('div',{className:'mut'});
+  const gps=el('button',{},'GPS off');
+  const setGps=on=>{gps.textContent=on?'GPS on':'GPS off';gps.className=on?'go':'';gps.setAttribute('aria-pressed',on)};
+  const show=()=>{count.textContent='Stop '+(i+1)+' of '+s.length;name.textContent=s[i].name;road.textContent=s[i].road||'Road not recorded';dist.textContent='';then.textContent=s[i+1]?'Then: '+s[i+1].name:'Last stop'};
   const speak=()=>say('Next stop, '+s[i].name);
-  const go=n=>{i=Math.max(0,Math.min(s.length-1,n));best=Infinity;show();speak()};
-  const fix=p=>{const c=p.coords;if(c.accuracy>60){status.textContent='Waiting for a better GPS signal.';return}
-    const d=metres(c.latitude,c.longitude,s[i]);status.textContent='GPS on. '+Math.round(d)+' m to this stop.';
+  const go=n=>{i=Math.max(0,Math.min(s.length-1,n));best=Infinity;first=false;show();speak()};
+  const off=t=>{stopGps();setGps(false);status.textContent=t};
+  const fix=p=>{const c=p.coords;if(c.accuracy>60){status.textContent='Waiting for a better GPS signal';return}
+    const to=k=>metres(c.latitude,c.longitude,s[k]);
+    if(first){first=false;let n=0;s.forEach((_,k)=>{if(to(k)<to(n))n=k});
+      if(to(n)<500){if(to(n)>45&&s[n+1]&&to(n+1)<metres(s[n].lat,s[n].lon,s[n+1]))n++;i=n;best=Infinity;show();speak()}}
+    const d=to(i);dist.textContent=d<1000?Math.round(d/10)*10+' m':(d/1609.34).toFixed(1)+' miles';status.textContent='GPS on';
     best=Math.min(best,d);
-    if(best<45&&d>best+25){if(i<s.length-1)go(i+1);else{stopGps();say('End of route');status.textContent='End of route. GPS off.'}return}
-    for(let k=i+1;k<Math.min(s.length,i+3);k++){if(metres(c.latitude,c.longitude,s[k])<30&&d>150){i=k;best=0;show();speak();return}}
+    if(best<45&&d>best+25){if(i<s.length-1)go(i+1);else{off('End of route');say('End of route')}return}
+    for(let k=i+1;k<Math.min(s.length,i+3);k++){if(to(k)<30&&d>150){i=k;best=0;show();speak();return}}
   };
-  const fail=e=>{stopGps();status.textContent=e.code===1?'Location is blocked here, so GPS cannot run on this page. The buttons still work.':'No GPS signal. Try again outdoors.'};
-  const start=()=>{if(!navigator.geolocation){status.textContent='This browser has no GPS. The buttons still work.';return}
-    stopGps();best=Infinity;speak();status.textContent='Looking for GPS.';
-    watch=navigator.geolocation.watchPosition(fix,fail,{enableHighAccuracy:true,maximumAge:1000,timeout:20000});
-    if(navigator.wakeLock)navigator.wakeLock.request('screen').then(l=>{lock=l}).catch(()=>{})};
-  show();
-  $('v').replaceChildren(el('div',{className:'card'},num,name,road),
-    el('button',{className:'go opt',onclick:speak},'Read next stop'),
-    el('div',{className:'row'},el('button',{onclick:()=>go(i-1)},'Back'),el('button',{onclick:()=>go(i+1)},'Passed it, next')),
-    el('div',{className:'row'},el('button',{onclick:start},'Start GPS'),el('button',{onclick:()=>{stopGps();status.textContent='GPS is off.'}},'Stop GPS')),
-    status,el('p',{className:'mut'},'Do not touch your phone while driving. Set up while parked, and follow your company rules on phones in the cab.'));
+  const fail=e=>{if(e.code===1)off('Location is blocked. Allow it in your phone settings.');else status.textContent='No GPS signal yet'};
+  gps.onclick=()=>{if(watch!==null){off('GPS is off');dist.textContent='';return}
+    if(!navigator.geolocation){status.textContent='This browser has no GPS';return}
+    first=i===0;best=Infinity;speak();setGps(true);status.textContent='Looking for GPS';
+    watch=navigator.geolocation.watchPosition(fix,fail,{enableHighAccuracy:true,maximumAge:1000,timeout:20000})};
+  wake=()=>{if(document.visibilityState!=='visible')return;
+    const no=()=>{awake.textContent='Screen may sleep: change Auto-Lock or screen timeout'};
+    if(!navigator.wakeLock){no();return}
+    navigator.wakeLock.request('screen').then(l=>{if(!wake){l.release();return}lock=l;awake.textContent='Screen will stay on';l.addEventListener('release',()=>{awake.textContent='Screen may sleep: tap anywhere'})}).catch(no)};
+  const box=el('div',{id:'drive'},
+    el('div',{className:'top'},el('b',{className:'rn'},route().n),el('div',{className:'to'},'To '+end),time,
+      el('button',{onclick:()=>{st.m='study';setup()}},'Exit')),
+    el('div',{className:'now'},el('div',{className:'mut'},'NEXT STOP · ',count),name,road,dist,then),
+    el('button',{className:'go big',onclick:speak},'Read next stop'),
+    el('div',{className:'row'},el('button',{onclick:()=>go(i-1)},'◀ Back'),gps,el('button',{onclick:()=>go(i+1)},'Skip ▶')),
+    status,awake,el('div',{className:'mut'},'Set up while parked. Do not touch while driving.'));
+  box.addEventListener('click',()=>{if(wake&&(!lock||lock.released))wake()});
+  const tick=()=>{time.textContent=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})};tick();clock=setInterval(tick,5000);
+  show();$('v').replaceChildren();document.body.append(box);document.body.style.overflow='hidden';
+  document.addEventListener('visibilitychange',wake);wake();
 }
 const link=(t,u,c)=>el('a',{href:u,target:'_blank',rel:'noopener',className:c||'',onclick:e=>e.stopPropagation()},t);
 const heading=(a,b)=>Math.round((Math.atan2((b.lon-a.lon)*Math.cos(a.lat*Math.PI/180),b.lat-a.lat)*180/Math.PI+360)%360);
